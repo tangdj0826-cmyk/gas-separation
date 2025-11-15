@@ -1,0 +1,128 @@
+#模型基本参数
+units		real
+atom_style	full
+boundary	p p p
+timestep        1
+neighbor        2 bin
+neigh_modify    delay 0 every 1 check yes
+
+#导入模型
+read_data 150CO2-150CH4.data    #100CO2-200CH4,150CO2-150CH4,200CO2-100CH4
+
+#原子分组
+group 3dgraphene  type 1 
+group co2         type  2 3 
+group ch4         type  4 5
+group gas1     type 2 3 4 5
+group graphene    type 6
+
+
+#设置摩尔质量
+mass		1 12
+mass        2 12
+mass 		3 16
+mass        4 12
+mass 5 1
+mass 6 12
+ 
+#设置电荷
+set 		type 2 charge 0.6512
+set 		type 3 charge -0.3256
+set 		type 4 charge -0.24
+set 		type 5 charge 0.06
+
+
+#分组
+region graphenleft block INF INF -82 -80  INF INF  units box   #改原来 -82 -80
+region storage block INF INF  12 85   INF INF  units box
+group mobile dynamic all region storage every 10
+
+# 势函数设置
+pair_style   lj/cut/coul/long  12
+pair_coeff    1 1   0.0556  3.4          # 3d-c  lj28K
+pair_coeff   2 2    0.0559 2.757    # c  c  co2
+pair_coeff   3 3    0.16  2.565  # o o
+pair_coeff   4 4    0.0659  3.928      # ch4-c
+pair_coeff   5 5    0.0299 2.806       # ch4-h
+pair_coeff   6 6    0.086  2.182        # c  c  graphene
+
+
+kspace_style pppm 1e-5
+kspace_modify gewald 0.001  
+pair_modify mix arithmetic 
+write_coeff polymer.coeff 
+
+bond_style  harmonic
+bond_coeff  1   142     1.160 # c-o
+bond_coeff  2   447     1.091 #ch4 c-h 
+angle_style harmonic
+angle_coeff  1   147.956  180 # c-o
+angle_coeff 2    66   107.8 #ch4 h-c-h
+
+
+#3D固定
+velocity  3dgraphene set 0 0 0 
+fix 2 3dgraphene setforce 0 0 0
+#右侧石墨烯固定
+velocity  graphene set 0 0 0 
+fix 3  graphene setforce 0 0 0
+
+#----------4 能量最小化-------
+thermo    2000
+thermo_style  custom step press pe temp ke
+dump    1 all atom 100 mini1.lammpstrj
+min_style  cg
+minimize  1e-15 1e-15 50000 50000
+undump    1
+reset_timestep  0
+
+#放置石墨烯
+variable latp equal 1.43*sqrt(3)
+lattice custom 2.4768 a1 1.0 0.0 0.0 a2  0.0 0.0 1.3727 a3 0.0 1.732 0.0 &
+basis 0.0 0.33333 0.0 &
+basis 0.0 0.66667 0.0 &
+basis 0.5 0.16667 0.0 &
+basis 0.5 0.83333 0.0
+create_atoms 6 region graphenleft
+#分组活塞
+group shang region graphenleft
+
+#保存轨迹文件
+write_data test45.data
+
+#排除活塞之间的作用力
+neigh_modify    exclude group shang shang
+neigh_modify    exclude group 3dgraphene 3dgraphene
+neigh_modify    exclude group graphene graphene   
+
+#温度初始化
+velocity    gas1 create 348.0 4928459 mom yes rot yes dist gaussian   #改变温度，原300
+fix                 4 gas1 nvt temp 348 348 100                       #改变温度，原300
+
+
+variable          each_atom               equal    0.0018   #活塞施加力2MPA 0.0018
+
+compute           myTemp                  gas1 temp
+compute           center_gra              shang com
+
+
+
+fix               platefix1               shang  setforce 0.0 NULL 0.0   #改第二个null
+fix               platefix2               shang  aveforce 0.0 0.0 0.0
+fix               platefix3               shang  addforce 0.0 ${each_atom} 0.0 
+fix               NVE_grapheneleft        shang nve
+
+
+
+fix               55 shang ave/time  100  1000  100000  c_center_gra[*]  file com.dat
+variable        number equal count(mobile)
+
+
+thermo_style      custom step temp press ke pe v_number c_myTemp 
+thermo            1000   
+dump              123  all custom 1000 dump.123   id type x y z vx vy vz fx fy fz
+dump                2 all atom 1000 7.lammpstrj
+
+#运行步数
+run   10000000
+
